@@ -25,7 +25,7 @@ Quantization is a technique that reduces model precision from full-precision flo
 |---------|--------|
 | **Reduced Model Size** | 4-8x smaller file sizes |
 | **Lower Memory Usage** | Run models on consumer GPUs (4-16GB VRAM) |
-| **Faster Inference** | 2-5x speedup on quantized operations |
+| **Faster Inference** | 3-5x speedup on quantized operations |
 | **Maintained Quality** | Modern quantization methods preserve 95%+ of model accuracy |
 | **Easy Deployment** | Run models on laptops, mobile devices, edge hardware |
 
