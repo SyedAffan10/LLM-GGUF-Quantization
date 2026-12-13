@@ -1,278 +1,116 @@
-# Quantizing Large Language Models to GGUF Format
+# Quantize Hugging Face LLMs to GGUF with llama.cpp
 
-## Overview
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/SyedAffan10/LLM-GGUF-Quantization/blob/main/Quantize_LLMs_to_GGUF.ipynb)
+[![Model on Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97%20Model-qwen3.5--2b--llm--gguf-yellow)](https://huggingface.co/SyedAffan/qwen3.5-2b-llm-gguf)
 
-This repository provides a comprehensive guide for quantizing Language Models (LLMs) to the GGUF (GPT-Generated Unified Format) file format. GGUF is a modern, efficient file format designed specifically for storing and running large language models with optimized performance and reduced memory footprint.
+A step-by-step notebook that takes a model from the Hugging Face Hub, converts it to GGUF with [llama.cpp](https://github.com/ggml-org/llama.cpp), quantizes it, runs a quick test with `llama-cli`, and uploads the result back to the Hub.
 
----
-
-## Why Quantization is Critical
-
-### The Problem with Large Language Models
-
-Modern Large Language Models are incredibly powerful but come with significant challenges:
-
-- **Massive File Sizes**: A 7B parameter model in FP32 (full precision) requires approximately 28GB of storage
-- **High Memory Requirements**: Running inference requires even more RAM than the model size (often 2-4x)
-- **Computational Overhead**: Full precision models are slow on consumer hardware
-- **Limited Accessibility**: Most users cannot run state-of-the-art models locally
-
-### What is Quantization?
-
-Quantization is a technique that reduces model precision from full-precision floating-point (FP32: 32-bit) to lower precision formats (INT4, INT8, etc.), resulting in:
-
-| Benefit | Impact |
-|---------|--------|
-| **Reduced Model Size** | 4-8x smaller file sizes |
-| **Lower Memory Usage** | Run models on consumer GPUs (4-16GB VRAM) |
-| **Faster Inference** | 3-5x speedup on quantized operations |
-| **Maintained Quality** | Modern quantization methods preserve 95%+ of model accuracy |
-| **Easy Deployment** | Run models on laptops, mobile devices, edge hardware |
-
-### Real-World Example
-
-| Metric | FP32 Original | Q4_K_M Quantized | Reduction |
-|--------|---------------|------------------|-----------|
-| Model Size | 14GB (7B params) | 3.5GB | **75% smaller** |
-| RAM Required | 28GB+ | 8GB | **71% less** |
-| Inference Speed | Baseline | 3-5x faster | **3-5x speedup** |
-| Quality Loss | 100% | 98-99% | Minimal |
+In the included run, [Qwen/Qwen3.5-2B](https://huggingface.co/Qwen/Qwen3.5-2B) goes from a 3.8 GB F16 GGUF to a 1.27 GB `Q4_K_M` file.
 
 ---
 
-## Quantization Methods in GGUF/llama.cpp
+## Quick start (Colab)
 
-### Complete Guide to Quantization Types
+1. Open the notebook with the **Open in Colab** badge above.
+2. Set `model_name` to the model you want, and `methods` to one or more quantization types, for example `['q4_k_m', 'q5_k_m', 'q8_0']`.
+3. Run the cells in order.
 
-The GGUF format (powered by llama.cpp) supports multiple quantization schemes. Each method provides different trade-offs between model size, quality, and performance.
+Notes:
 
-### Quantization Type Comparison
+- Gated models (for example Llama) need a Hugging Face login before the download step. For public models, the login is only needed for the upload at the end.
+- The test and upload cells point to `Q4_K_M.gguf`. Change the file name there if you quantize to other types.
 
-```
-Tier 1: Extreme Compression (4-6GB VRAM)
-├── Q2_K     : Ultra-tiny, very low quality, extreme edge devices
-└── Q3_K     : Small, basic quality, mobile/edge inference
+## What the notebook does
 
-Tier 2: Balanced (8-12GB VRAM) ⭐ RECOMMENDED FOR MOST USERS
-├── Q4_0     : Legacy method, standard compression
-├── Q4_K_S   : K-means, small variant
-├── Q4_K_M   : K-means, balanced variant ✅ MOST POPULAR
-└── Q4_K_L   : K-means, large variant (better quality)
+1. Clones llama.cpp and installs the Python dependencies
+2. Downloads the model with `huggingface_hub.snapshot_download`
+3. Converts it to an F16 GGUF with `convert_hf_to_gguf.py`
+4. Builds llama.cpp with CMake
+5. Quantizes the F16 file with `llama-quantize`
+6. Runs a short prompt with `llama-cli` to check that the file loads and generates
+7. Creates a model repo on the Hub and uploads the GGUF file
 
-Tier 3: High Quality (16GB+ VRAM)
-├── Q5_K_M   : Better quality, moderate size
-├── Q5_K_L   : Better quality, larger size
-├── Q6_K     : High quality, still compressed
-└── Q8_0     : Very high quality, near original precision
-```
+## Run it locally
 
-### Detailed Quantization Type Reference
+```bash
+git clone https://github.com/ggml-org/llama.cpp
+pip install -r llama.cpp/requirements/requirements-convert_hf_to_gguf.txt
 
-| Type | Size (7B model) | Quality | Speed | Best For | Hardware |
-|------|-----------------|---------|-------|----------|----------|
-| **Q2_K** | ~2.8GB | ❌ Poor | 🚀 Very Fast | Extreme edge, offline demos | 4GB RAM |
-| **Q3_K** | ~3.5GB | ⚠️ Basic | 🚀 Very Fast | Mobile, CPU inference | 4-6GB RAM |
-| **Q4_0** | ~4GB | ⚠️ Acceptable | 🚀 Fast | Legacy systems | 8GB RAM |
-| **Q4_K_S** | ~4GB | ✅ Good | 🚀 Fast | Balanced compression | 8GB RAM |
-| **Q4_K_M** | ~4.3GB | ✅ **Very Good** | ⚡ Fast | **General purpose** | 8-12GB RAM |
-| **Q4_K_L** | ~4.5GB | ✅ Excellent | ⚡ Fast | Quality-focused setups | 10-12GB RAM |
-| **Q5_K_M** | ~5.2GB | 🔥 Excellent | ⚡ Medium | High quality local runs | 16GB RAM |
-| **Q5_K_L** | ~5.5GB | 🔥 Excellent | ⚡ Medium | Maximum quality (compressed) | 16GB RAM |
-| **Q6_K** | ~6.5GB | 🔥 Very High | ⚡ Medium | Near-original quality | 16GB RAM |
-| **Q8_0** | ~8GB | 🔥🔥 Near Original | ⚡ Slower | Critical applications | 24GB RAM |
-| **FP16** | ~14GB | 💯 Original | ⚡ Slowest | Baseline / Training | 28GB+ RAM |
+# 1. download the original model
+python -c "from huggingface_hub import snapshot_download; snapshot_download('Qwen/Qwen3.5-2B', local_dir='original_model')"
 
-### Understanding "K" Quantization Variants
+# 2. Hugging Face format -> F16 GGUF
+python llama.cpp/convert_hf_to_gguf.py original_model --outtype f16 --outfile model-F16.gguf
 
-The **"K" suffix** indicates improved quantization algorithm based on K-means clustering:
+# 3. build only the tools you need (much faster than a full build)
+cmake -S llama.cpp -B llama.cpp/build
+cmake --build llama.cpp/build --config Release -j --target llama-quantize llama-cli llama-bench
 
-```
-Traditional Methods (Legacy)
-├── Q4_0  : Simple quantization per block
-
-K-Means Methods (Modern)
-├── Q4_K  : Uses K-means for better precision distribution
-├── Variants:
-│   ├── Q4_K_S : Small (faster, slightly less quality)
-│   ├── Q4_K_M : Medium (balanced) ⭐ RECOMMENDED
-│   └── Q4_K_L : Large (better quality, slower)
+# 4. quantize and try it
+llama.cpp/build/bin/llama-quantize model-F16.gguf model-Q4_K_M.gguf Q4_K_M
+llama.cpp/build/bin/llama-cli -m model-Q4_K_M.gguf -p "Hello"
 ```
 
-**Why K variants are better:**
-- More intelligent bit allocation
-- Better handling of important weights
-- 5-15% better quality vs non-K methods
-- Minimal speed difference
-- Modern standard for production use
+On Windows with the Visual Studio generator, the binaries are in `llama.cpp/build/bin/Release/`.
 
 ---
 
-## Choosing the Right Quantization Method
+## Choosing a quantization type
 
-### Decision Matrix: Based on Your Hardware
+| Type | Size | Perplexity increase | When to use it |
+|------|------|---------------------|----------------|
+| `Q8_0` | 7.96 GB | +0.0026 | Practically lossless, if it fits in memory |
+| `Q6_K` | 6.14 GB | +0.0217 | Very close to the original |
+| `Q5_K_M` | 5.33 GB | +0.0569 | High quality with a good size saving |
+| `Q4_K_M` | 4.58 GB | +0.1754 | The usual default: good quality for its size |
+| `Q4_K_S` | 4.37 GB | +0.2689 | A little smaller than `Q4_K_M` |
+| `Q3_K_M` | 3.74 GB | +0.6569 | When memory is tight |
+| `Q2_K` | 2.96 GB | +3.5199 | Large quality loss, last resort |
 
-#### 🪶 Low RAM Devices (4-8GB)
-```
-CPU Inference or Mobile:
-  Q3_K      : For basic tasks, good compression
-  Q4_K_S    : If you need slightly better quality
-  
-⚠️ Trade-off: Lower quality, but runs anywhere
-```
+Size and perplexity increase are the reference numbers llama.cpp lists for each type in [`llama-quantize`](https://github.com/ggml-org/llama.cpp/blob/6790357d4f99d81e3ead72b4e7f64e33467d6066/tools/quantize/quantize.cpp#L36-L73), measured on Llama-3-8B. For comparison, the F16 file of an 8B model is about 16 GB. A smaller perplexity increase means the quantized model stays closer to the original. Run `llama-quantize --help` to see every type.
 
-#### ⚖️ Balanced Setup (8-16GB RAM) - Most Common
-```
-Laptop / Desktop with moderate GPU:
-  Q4_K_M    : ✅ BEST CHOICE FOR GENERAL USE
-  
-Why?
-  ✓ Small enough for 8GB devices
-  ✓ Large enough for 16GB devices  
-  ✓ Great quality/size balance
-  ✓ Fast inference
-  ✓ Industry standard
-```
+### What the names mean
 
-#### 🚀 High Performance Setup (16GB+ VRAM)
-```
-Dedicated GPU / Workstation:
-  Q5_K_M    : Better reasoning, coding, analytics
-  Q6_K      : When you need near-original quality
-  
-Why?
-  ✓ Your hardware can handle it
-  ✓ Minimal size increase vs Q4
-  ✓ Noticeably better output quality
-  ✓ Still 2-4x faster than FP16
-```
+- **`_K` (k-quants):** weights are stored in super-blocks of 256 values, split into smaller blocks that each get their own scale. This gives better quality per bit than the older `Q4_0` and `Q5_0` formats.
+- **`_S`, `_M`, `_L`:** how many tensors get a higher-precision type. `Q4_K_M`, for example, stores most weights as `Q4_K` but keeps part of the `attn_v` and `ffn_down` tensors at `Q6_K` ([llama-quant.cpp](https://github.com/ggml-org/llama.cpp/blob/6790357d4f99d81e3ead72b4e7f64e33467d6066/src/llama-quant.cpp#L659-L705)).
+- **`Q4_K_L`, `Q5_K_L`:** these are not llama.cpp types. You can get a similar result by keeping the embedding and output tensors at higher precision, with `--token-embedding-type q8_0 --output-tensor-type q8_0`.
+- **`IQ` types** go below 3 bits per weight. `IQ1_*`, `IQ2_*` and `IQ3_XXS` need an importance matrix: compute it with `llama-imatrix` on some sample text, then pass it to `llama-quantize --imatrix`.
 
-#### 🧠 Critical Applications (Specialized)
-```
-When accuracy is paramount:
-  Q8_0      : Minimal quality loss
-  FP16      : Original model (use llama.cpp optimization instead)
-  
-When?
-  ✓ Complex reasoning tasks
-  ✓ Code generation (production)
-  ✓ Multilingual support required
-```
+### Measure speed on your hardware
 
-### Quick Selection Guide
+Tokens per second depend on your CPU or GPU, so measure it rather than relying on a table:
 
-```
-"What's your use case?"
-
-□ Chatbot / General Q&A?
-  → Use Q4_K_M (default choice)
-
-□ Mobile / Web app?
-  → Use Q3_K or Q4_K_S
-
-□ Code generation / Writing?
-  → Use Q5_K_M (better quality needed)
-
-□ Embeddings / Semantic search?
-  → Use Q4_K_M (sufficient precision)
-
-□ Production AI system?
-  → Use Q6_K or Q8_0 (reliability critical)
-
-□ Need the absolute best quality?
-  → Use FP16 (if hardware allows)
+```bash
+llama.cpp/build/bin/llama-bench -m model-Q4_K_M.gguf
 ```
 
 ---
 
-## Notebook Contents
+## Pre-quantized model
 
-For a detailed walkthrough of the quantization process and to understand each step in depth, open the `Quantize_LLMs_to_GGUF.ipynb` file. Every step is thoroughly explained with markdown comments that describe what's happening and why.
+[SyedAffan/qwen3.5-2b-llm-gguf](https://huggingface.co/SyedAffan/qwen3.5-2b-llm-gguf) has the `Q4_K_M` file produced by this notebook. llama.cpp can download and run it directly:
 
----
+```bash
+llama-cli -hf SyedAffan/qwen3.5-2b-llm-gguf --hf-file Q4_K_M.gguf
+```
 
-## Using Pre-quantized Models
+Or download it yourself:
 
-Don't want to quantize your own model? You can download and use pre-quantized models directly!
+```python
+from huggingface_hub import hf_hub_download
 
-### Qwen 3.5-2B GGUF Model
-
-A ready-to-use quantized version of Qwen 3.5-2B is available on Hugging Face:
-
-**Repository:** [SyedAffan/qwen3.5-2b-llm-gguf](https://huggingface.co/SyedAffan/qwen3.5-2b-llm-gguf)
-
-**Quick Download & Usage:**
-
-1. **Download the model:**
-   ```python
-   # Install huggingface-hub if you haven't
-   pip install huggingface-hub
-   
-   from huggingface_hub import snapshot_download
-   snapshot_download(repo_id="SyedAffan/qwen3.5-2b-llm-gguf", local_dir="./models", repo_type="model")
-   ```
-
-2. **Run with llama.cpp:**
-   ```bash
-   # Build llama.cpp first
-   git clone https://github.com/ggml-org/llama.cpp
-
-   cd llama.cpp && mkdir -p build && cd build && cmake .. && cmake --build . --config Release
-   
-   # Run inference
-   /content/llama.cpp/build/bin/llama-cli -m /content/models/Q4_K_M.gguf -n 90 -p "Your prompt here"
-   ```
-
-3. **Use with Python:**
-   ```python
-   # Install llama-cpp-python if you haven't
-   pip install llama-cpp-python
-
-   from llama_cpp import Llama
-   
-   llm = Llama(model_path="./models/Q4_K_M.gguf")
-   response = llm("Your prompt here", max_tokens=128)
-   print(response)
-   ```
-
-**Advantages of pre-quantized models:**
-- ✅ No need to quantize yourself
-- ✅ Ready to use immediately
-- ✅ Tested and verified to work
-- ✅ Saves time and computational resources
-
----
-
-## Performance Benchmarks
-
-### Speed Comparison (7B Qwen Model)
-
-| Method | First Token | Tokens/sec | Total Time (100 tokens) |
-|--------|-------------|------------|------------------------|
-| Q4_K_M | 50ms | 25 t/s | 4.5s |
-| Q5_K_M | 55ms | 20 t/s | 5.5s |
-| Q6_K | 65ms | 15 t/s | 7s |
-| FP16 | 150ms | 5 t/s | 20s |
-
-*On RTX 3060 (12GB VRAM)*
+path = hf_hub_download("SyedAffan/qwen3.5-2b-llm-gguf", "Q4_K_M.gguf")
+print(path)
+```
 
 ---
 
 ## Resources
 
-- **llama.cpp**: https://github.com/ggml-org/llama.cpp
-- **GGUF Format Spec**: https://github.com/ggml-org/ggml/blob/master/docs/gguf.md
-- **Hugging Face Models**: https://huggingface.co/models
-
----
+- [llama.cpp](https://github.com/ggml-org/llama.cpp)
+- [`llama-quantize` documentation](https://github.com/ggml-org/llama.cpp/blob/master/tools/quantize/README.md)
+- [GGUF format specification](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md)
 
 ## License
 
 This project is open source and available under the MIT License.
-
----
-
-## Acknowledgments
-
-- **llama.cpp team** for the excellent quantization framework
-- **Hugging Face** for model hosting and distribution
-- **Open source AI community** for advancing LLM accessibility
